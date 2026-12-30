@@ -101,7 +101,7 @@
               const roll = Math.atan2(m[4], m[0]);
               if (Number.isFinite(yaw) && Number.isFinite(pitch) && Number.isFinite(roll)) {
                 payload.HeadYaw   = +Math.max(0, Math.min(1, 0.5 - yaw * 1.1)).toFixed(3);
-                payload.HeadPitch = +Math.max(0, Math.min(1, 0.5 + pitch * 1.1)).toFixed(3);
+                payload.HeadPitch = +Math.max(0, Math.min(1, 0.20 + pitch * 1.1)).toFixed(3);
                 payload.HeadRoll  = +Math.max(0, Math.min(1, 0.5 + roll * 1.1)).toFixed(3);
               }
             }
