@@ -3,26 +3,24 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>GhostWorker Ultra Face & Head</title>
+  <title>GhostWorker 60fps Mocap</title>
   <style>
     body { background: #111; color: #eee; font-family: sans-serif; text-align: center; padding: 20px; }
     button { width: 100%; padding: 20px; font-size: 18px; border-radius: 12px; border: none; margin: 12px 0; font-weight: bold; }
     #startBtn { background: #28a745; color: white; }
     #panicBtn { background: #dc3545; color: white; height: 140px; font-size: 26px; }
-    #status { margin: 20px 0; font-size: 15px; color: #aaa; }
-    video, canvas { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; }
+    #status { margin: 20px 0; font-size: 16px; color: #0f0; font-weight: bold; }
+    video { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; }
   </style>
 </head>
 <body>
-  <h2>GhostWorker Ultra Face</h2>
-  <div id="status">待機中（顔・瞳・首3軸 特化60fps高精度モード）</div>
+  <h2>GhostWorker 60fps Mocap</h2>
+  <div id="status">待機中</div>
   <button id="startBtn">トラッキング開始</button>
   <button id="panicBtn">緊急遮断 (PANIC)</button>
   <video id="webcam" autoplay playsinline muted></video>
-  <canvas id="faceZoom" width="256" height="256"></canvas>
   <script type="module">
     const statusEl = document.getElementById("status"), video = document.getElementById("webcam");
-    const zoomCv = document.getElementById("faceZoom"), zCtx = zoomCv.getContext("2d");
     const room = new URLSearchParams(location.search).get("r") || "default";
     const mqttUrl = atob("d3NzOi8vYnJva2VyLmVtcXguaW86ODA4NC9tcXR0");
     const mpJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3Zpc2lvbl9idW5kbGUubWpz");
@@ -30,11 +28,10 @@
     const faceMdl = atob("aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvZmFjZV9sYW5kbWFya2VyL2ZhY2VfbGFuZG1hcmtlci9mbG9hdDE2LzEvZmFjZV9sYW5kbWFya2VyLnRhc2s=");
     const mqttJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9tcXR0QDUuMTAuMS8rZXNt");
 
-    let running = false, client = null, stream = null, faceBox = { cx: 0.5, cy: 0.42, size: 0.34 };
-
+    let running = false, client = null, stream = null;
     document.getElementById("startBtn").onclick = async () => {
       try {
-        statusEl.textContent = "超精密顔AIモデル読込中...";
+        statusEl.textContent = "AIモデル読込中...";
         const [{ FaceLandmarker, FilesetResolver }, { default: mqtt }] = await Promise.all([import(mpJs), import(mqttJs)]);
         const vis = await FilesetResolver.forVisionTasks(mpWasm);
         const faceDet = await FaceLandmarker.createFromOptions(vis, {
@@ -45,41 +42,20 @@
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } }, audio: false });
         video.srcObject = stream; await video.play();
         client = mqtt.connect(mqttUrl);
-        client.on("connect", () => {
-          client.publish(`gwcam/${room}`, JSON.stringify({ resume: true }));
-          statusEl.textContent = "稼働中（顔・瞳・首3軸 60fps超精密モード）";
-        });
+        client.on("connect", () => { client.publish(`gwcam/${room}`, JSON.stringify({ resume: true })); });
 
-        running = true; let lastSend = 0;
+        running = true; let frames = 0, lastFpsTime = performance.now();
         const loop = () => {
           if (!running) return;
           const now = performance.now();
-          if (video.readyState >= 2 && client && client.connected && now - lastSend > 16) {
-            lastSend = now; const payload = {};
-            const vw = video.videoWidth, vh = video.videoHeight;
-            const cropS = Math.max(180, Math.min(vw, vh) * faceBox.size * 1.4);
-            const sx = Math.max(0, Math.min(vw - cropS, faceBox.cx * vw - cropS * 0.5));
-            const sy = Math.max(0, Math.min(vh - cropS, faceBox.cy * vh - cropS * 0.5));
-            // GPU fast path
-            zCtx.drawImage(video, sx, sy, cropS, cropS, 0, 0, 256, 256);
-
-            const fRes = faceDet.detectForVideo(zoomCv, now);
-            if (fRes.faceLandmarks?.[0]) {
-              const nose = fRes.faceLandmarks[0][1];
-              faceBox.cx += ((sx + nose.x * cropS) / vw - faceBox.cx) * 0.25;
-              faceBox.cy += ((sy + nose.y * cropS) / vh - faceBox.cy) * 0.25;
-            }
+          if (video.readyState >= 2 && client && client.connected) {
+            const payload = {};
+            const fRes = faceDet.detectForVideo(video, now);
             if (fRes.faceBlendshapes?.[0]) {
-              const bs = {};
-              for (const c of fRes.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
-              for (const k of ["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","mouthFunnel","browInnerUp","cheekPuff"]) {
-                if (bs[k] !== undefined) payload[k[0].toUpperCase() + k.slice(1)] = +bs[k].toFixed(3);
+              for (const c of fRes.faceBlendshapes[0].categories) {
+                if (["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","mouthFunnel","browInnerUp","cheekPuff"].includes(c.categoryName))
+                  payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +c.score.toFixed(3);
               }
-              // 瞳の視線方向 (左右・上下) を0.0〜1.0に合成
-              const lookX = 0.5 + ((bs.eyeLookOutLeft || 0) - (bs.eyeLookInLeft || 0)) * 0.9;
-              const lookY = 0.5 + ((bs.eyeLookUpLeft || 0) - (bs.eyeLookDownLeft || 0)) * 0.9;
-              payload.EyeLookX = +Math.max(0, Math.min(1, lookX)).toFixed(3);
-              payload.EyeLookY = +Math.max(0, Math.min(1, lookY)).toFixed(3);
             }
             if (fRes.facialTransformationMatrixes?.[0]) {
               const m = fRes.facialTransformationMatrixes[0].data;
@@ -88,6 +64,11 @@
               payload.HeadRoll  = +Math.max(0, Math.min(1, 0.5 + Math.atan2(m[4], m[0]) * 1.15)).toFixed(3);
             }
             if (Object.keys(payload).length > 0) client.publish(`gwcam/${room}`, JSON.stringify(payload));
+            frames++;
+            if (now - lastFpsTime >= 1000) {
+              statusEl.textContent = `稼働中: 実測 ${frames} FPS`;
+              frames = 0; lastFpsTime = now;
+            }
           }
           requestAnimationFrame(loop);
         };
@@ -98,5 +79,3 @@
   </script>
 </body>
 </html>
-
-
