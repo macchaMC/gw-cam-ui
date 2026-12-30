@@ -73,14 +73,7 @@
               const m = fRes.facialTransformationMatrixes[0].data;
               payload.HeadYaw   = +Math.max(0, Math.min(1, 0.5 - Math.asin(-m[8]) * 1.1)).toFixed(3);
               payload.HeadPitch = +Math.max(0, Math.min(1, 0.5 + Math.atan2(m[9], m[10]) * 1.1)).toFixed(3);
-            }
-            const pRes = poseDet.detectForVideo(video, now);
-            if (pRes.landmarks?.[0]) {
-              const pl = pRes.landmarks[0];
-              // 肩幅を1.0として手首の高さを正規化（距離に依存しない忠実な腕トラッキング）
-              const shoulderW = Math.max(0.08, Math.hypot(pl[11].x - pl[12].x, pl[11].y - pl[12].y));
-              payload.ArmRaiseR = +Math.max(0, Math.min(1, 0.25 + ((pl[11].y - pl[15].y) / shoulderW) * 0.55)).toFixed(3);
-              payload.ArmRaiseL = +Math.max(0, Math.min(1, 0.25 + ((pl[12].y - pl[16].y) / shoulderW) * 0.55)).toFixed(3);
+              payload.HeadRoll  = +Math.max(0, Math.min(1, 0.5 + Math.atan2(m[4], m[0]) * 1.1)).toFixed(3);
             }
             if (hRes.landmarks && hRes.handednesses) {
               hRes.landmarks.forEach((lm, idx) => {
@@ -100,3 +93,4 @@
   </script>
 </body>
 </html>
+
