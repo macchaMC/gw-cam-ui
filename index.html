@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>GhostWorker Cam</title>
+  <title>GhostWorker Face&Hand OSC</title>
   <style>
     body { background: #111; color: #eee; font-family: sans-serif; text-align: center; padding: 20px; }
     button { width: 100%; padding: 20px; font-size: 18px; border-radius: 12px; border: none; margin: 12px 0; font-weight: bold; }
@@ -14,52 +14,82 @@
   </style>
 </head>
 <body>
-  <h2>GhostWorker Cam</h2>
-  <div id="status">待機中（下の緑ボタンを押してください）</div>
-  <button id="startBtn">カメラ接続開始</button>
+  <h2>GhostWorker Face & Hand</h2>
+  <div id="status">待機中（映像は送信せず数値のみ送信します）</div>
+  <button id="startBtn">トラッキング開始</button>
   <button id="panicBtn">緊急遮断 (PANIC)</button>
   <video id="webcam" autoplay playsinline muted></video>
-  <script>
+  <script type="module">
     const statusEl = document.getElementById("status");
     const video = document.getElementById("webcam");
-    const q = new URLSearchParams(location.search);
-    const gid = q.get("g"), tok = q.get("t"), sid = q.get("s");
-    const apiBase = atob("aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9naXN0cy8=") + gid;
-    const turnUrl = atob("dHVybjpvcGVucmVsYXkudHdpbGlvLmNvbTo0NDM/dHJhbnNwb3J0PXRjcA==");
-    const turnUser = atob("b3BlbnJlbGF5cHJvamVjdA==");
-    const headers = { "Authorization": `Bearer ${tok}`, "Accept": "application/vnd.github+json", "Content-Type": "application/json" };
-    let pc = null, stream = null;
+    const room = new URLSearchParams(location.search).get("r") || "default";
+    const mqttUrl = atob("d3NzOi8vYnJva2VyLmVtcXguaW86ODA4NC9tcXR0");
+    const mpJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3Zpc2lvbl9idW5kbGUubWpz");
+    const mpWasm = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3dhc20=");
+    const faceMdl = atob("aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvZmFjZV9sYW5kbWFya2VyL2ZhY2VfbGFuZG1hcmtlci9mbG9hdDE2LzEvZmFjZV9sYW5kbWFya2VyLnRhc2s=");
+    const handMdl = atob("aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvaGFuZF9sYW5kbWFya2VyL2hhbmRfbGFuZG1hcmtlci9mbG9hdDE2LzEvaGFuZF9sYW5kbWFya2VyLnRhc2s=");
+    const mqttJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9tcXR0QDUuMTAuMS8rZXNt");
+
+    let running = false, client = null, stream = null;
+    function bend(lm, b, m, t) {
+      const v1 = [lm[m].x-lm[b].x, lm[m].y-lm[b].y, lm[m].z-lm[b].z];
+      const v2 = [lm[t].x-lm[m].x, lm[t].y-lm[m].y, lm[t].z-lm[m].z];
+      const n1 = Math.hypot(...v1), n2 = Math.hypot(...v2);
+      if (!n1 || !n2) return 0;
+      const cos = Math.max(-1, Math.min(1, (v1[0]*v2[0]+v1[1]*v2[1]+v1[2]*v2[2])/(n1*n2)));
+      return Math.max(0, Math.min(1, Math.acos(cos) / 1.8));
+    }
 
     document.getElementById("startBtn").onclick = async () => {
-      if (!gid || !tok) { statusEl.textContent = "エラー: URLパラメータ不足"; return; }
       try {
-        statusEl.textContent = "カメラ起動中...";
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
+        statusEl.textContent = "AIモデル読込中（初回のみ数秒）...";
+        const [{ FaceLandmarker, HandLandmarker, FilesetResolver }, { default: mqtt }] = await Promise.all([import(mpJs), import(mqttJs)]);
+        const vis = await FilesetResolver.forVisionTasks(mpWasm);
+        const faceDet = await FaceLandmarker.createFromOptions(vis, { baseOptions: { modelAssetPath: faceMdl, delegate: "GPU" }, outputFaceBlendshapes: true, runningMode: "VIDEO", numFaces: 1 });
+        const handDet = await HandLandmarker.createFromOptions(vis, { baseOptions: { modelAssetPath: handMdl, delegate: "GPU" }, runningMode: "VIDEO", numHands: 2 });
+
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
         video.srcObject = stream; await video.play();
-        pc = new RTCPeerConnection({ iceServers: [{ urls: turnUrl, username: turnUser, credential: turnUser }], iceTransportPolicy: "relay" });
-        stream.getTracks().forEach(t => pc.addTrack(t, stream));
-        await pc.setLocalDescription(await pc.createOffer());
-        await new Promise(r => setTimeout(r, 1500));
-        statusEl.textContent = "PCへ接続要求を送信中...";
-        await fetch(apiBase, { method: "PATCH", headers, body: JSON.stringify({ files: { "signal.json": { content: JSON.stringify({ sid, type: "offer", sdp: pc.localDescription }) } } }) });
-        statusEl.textContent = "PCの応答待ち...";
-        const timer = setInterval(async () => {
-          const res = await fetch(`${apiBase}?_=${Date.now()}`, { headers });
-          const data = await res.json();
-          const msg = JSON.parse(data.files["signal.json"].content);
-          if (msg.sid === sid && msg.type === "answer") {
-            clearInterval(timer);
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-            statusEl.textContent = "接続完了・トラッキング稼働中";
+        client = mqtt.connect(mqttUrl);
+        client.on("connect", () => { statusEl.textContent = "接続完了！顔＆指の数値のみ爆速送信中"; });
+
+        running = true;
+        let lastSend = 0;
+        const loop = () => {
+          if (!running) return;
+          const now = performance.now();
+          if (video.readyState >= 2 && client && client.connected && now - lastSend > 33) {
+            lastSend = now;
+            const payload = {};
+            const fRes = faceDet.detectForVideo(video, now);
+            if (fRes.faceBlendshapes?.[0]) {
+              for (const c of fRes.faceBlendshapes[0].categories) {
+                if (["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","browInnerUp","cheekPuff"].includes(c.categoryName)) {
+                  payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +c.score.toFixed(3);
+                }
+              }
+            }
+            const hRes = handDet.detectForVideo(video, now);
+            if (hRes.landmarks && hRes.handednesses) {
+              hRes.landmarks.forEach((lm, idx) => {
+                const side = hRes.handednesses[idx][0].categoryName === "Left" ? "R" : "L";
+                payload[`FingerThumb${side}`] = +bend(lm, 1, 2, 4).toFixed(3);
+                payload[`FingerIndex${side}`] = +bend(lm, 5, 6, 8).toFixed(3);
+                payload[`FingerGrip${side}`] = +((bend(lm,9,10,12)+bend(lm,13,14,16)+bend(lm,17,18,20))/3).toFixed(3);
+              });
+            }
+            if (Object.keys(payload).length > 0) client.publish(`gwcam/${room}`, JSON.stringify(payload));
           }
-        }, 600);
+          requestAnimationFrame(loop);
+        };
+        loop();
       } catch (e) { statusEl.textContent = "エラー: " + e.message; }
     };
-    document.getElementById("panicBtn").onclick = async () => {
+    document.getElementById("panicBtn").onclick = () => {
+      running = false;
       if (stream) stream.getTracks().forEach(t => t.stop());
-      if (pc) pc.close();
-      await fetch(apiBase, { method: "PATCH", headers, body: JSON.stringify({ files: { "signal.json": { content: JSON.stringify({ sid, type: "panic" }) } } }) }).catch(() => {});
-      statusEl.textContent = "【緊急遮断済み】カメラを停止しました";
+      if (client) { client.publish(`gwcam/${room}`, '{"panic":true}'); client.end(); }
+      statusEl.textContent = "【緊急遮断済み】停止しました";
     };
   </script>
 </body>
