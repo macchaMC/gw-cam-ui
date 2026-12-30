@@ -21,53 +21,41 @@
   <video id="webcam" autoplay playsinline muted></video>
   <script>
     const statusEl = document.getElementById("status");
-    const room = new URLSearchParams(location.search).get("r");
-    const ntfyHttp = atob("aHR0cHM6Ly9udGZ5LnNo");
-    const ntfyWs   = atob("d3NzOi8vbnRmeS5zaA==");
-    let pc = null, stream = null, ws = null;
-
-    async function packStr(str) {
-      const cs = new CompressionStream("deflate-raw");
-      const w = cs.writable.getWriter(); w.write(new TextEncoder().encode(str)); w.close();
-      const buf = await new Response(cs.readable).arrayBuffer();
-      return btoa(String.fromCharCode(...new Uint8Array(buf)));
-    }
-    async function unpackStr(b64) {
-      const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-      const ds = new DecompressionStream("deflate-raw");
-      const w = ds.writable.getWriter(); w.write(bin); w.close();
-      return await new Response(ds.readable).text();
-    }
+    const q = new URLSearchParams(location.search);
+    const gid = q.get("g"), tok = q.get("t"), sid = q.get("s");
+    const apiBase = atob("aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9naXN0cy8=") + gid;
+    const headers = { "Authorization": `Bearer ${tok}`, "Accept": "application/vnd.github+json", "Content-Type": "application/json" };
+    let pc = null, stream = null;
 
     document.getElementById("startBtn").onclick = async () => {
-      if (!room) { statusEl.textContent = "エラー: URLに部屋ID(?r=)がありません"; return; }
+      if (!gid || !tok) { statusEl.textContent = "エラー: URLパラメータ不足"; return; }
       try {
         statusEl.textContent = "カメラ起動中...";
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
         document.getElementById("webcam").srcObject = stream;
-        ws = new WebSocket(`${ntfyWs}/gwcam-${room}-ans/ws`);
-        ws.onmessage = async (ev) => {
-          const msg = JSON.parse(ev.data);
-          if (msg.event === "message") {
-            const ans = JSON.parse(await unpackStr(msg.message));
-            await pc.setRemoteDescription(new RTCSessionDescription(ans));
-            ws.close();
-            statusEl.textContent = "接続完了・仮想カメラへ送信中";
-          }
-        };
         pc = new RTCPeerConnection({ iceServers: [] });
         stream.getTracks().forEach(t => pc.addTrack(t, stream));
         await pc.setLocalDescription(await pc.createOffer());
         await new Promise(r => setTimeout(r, 800));
-        const packed = await packStr(JSON.stringify(pc.localDescription));
-        await fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: packed });
+        statusEl.textContent = "PCへ接続要求を送信中...";
+        await fetch(apiBase, { method: "PATCH", headers, body: JSON.stringify({ files: { "signal.json": { content: JSON.stringify({ sid, type: "offer", sdp: pc.localDescription }) } } }) });
         statusEl.textContent = "PCの応答待ち...";
+        const timer = setInterval(async () => {
+          const res = await fetch(`${apiBase}?_=${Date.now()}`, { headers });
+          const data = await res.json();
+          const msg = JSON.parse(data.files["signal.json"].content);
+          if (msg.sid === sid && msg.type === "answer") {
+            clearInterval(timer);
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            statusEl.textContent = "接続完了・仮想カメラへ送信中";
+          }
+        }, 600);
       } catch (e) { statusEl.textContent = "エラー: " + e.message; }
     };
-    document.getElementById("panicBtn").onclick = () => {
+    document.getElementById("panicBtn").onclick = async () => {
       if (stream) stream.getTracks().forEach(t => t.stop());
       if (pc) pc.close();
-      if (room) fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: "PANIC" }).catch(() => {});
+      await fetch(apiBase, { method: "PATCH", headers, body: JSON.stringify({ files: { "signal.json": { content: JSON.stringify({ sid, type: "panic" }) } } }) }).catch(() => {});
       statusEl.textContent = "【緊急遮断済み】カメラを停止しました";
     };
   </script>
