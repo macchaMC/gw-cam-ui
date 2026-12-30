@@ -10,19 +10,17 @@
     #startBtn { background: #28a745; color: white; }
     #panicBtn { background: #dc3545; color: white; height: 140px; font-size: 26px; }
     #status { margin: 20px 0; font-size: 15px; color: #aaa; }
-    video, canvas { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; }
+    video { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; }
   </style>
 </head>
 <body>
   <h2>GhostWorker Pro Mocap</h2>
-  <div id="status">待機中（目元2.2倍ズーム＆高速60fps対応モード）</div>
+  <div id="status">待機中（ゼロコピー直接GPU推論モード）</div>
   <button id="startBtn">トラッキング開始</button>
   <button id="panicBtn">緊急遮断 (PANIC)</button>
   <video id="webcam" autoplay playsinline muted></video>
-  <canvas id="faceZoom" width="320" height="320"></canvas>
   <script type="module">
     const statusEl = document.getElementById("status"), video = document.getElementById("webcam");
-    const zoomCv = document.getElementById("faceZoom"), zCtx = zoomCv.getContext("2d");
     const room = new URLSearchParams(location.search).get("r") || "default";
     const mqttUrl = atob("d3NzOi8vYnJva2VyLmhpdmVtcS5jb206ODg4NC9tcXR0");
     const mpJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3Zpc2lvbl9idW5kbGUubWpz");
@@ -31,7 +29,6 @@
     const mqttJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9tcXR0QDUuMTAuMS8rZXNt");
 
     let running = false, client = null, stream = null, wakeLock = null;
-    let faceBox = { cx: 0.5, cy: 0.45, size: 0.42 }, lostFrames = 0;
     const TARGET_BS = new Set(["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","mouthFunnel","browInnerUp","cheekPuff"]);
 
     async function keepAwake() {
@@ -48,39 +45,22 @@
           baseOptions: { modelAssetPath: faceMdl, delegate: "GPU" },
           outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true, runningMode: "VIDEO", numFaces: 1
         });
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } }, audio: false });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
         video.srcObject = stream; await video.play();
-        client = mqtt.connect(mqttUrl);
+        client = mqtt.connect(mqttUrl, { keepalive: 15, reconnectPeriod: 1000 });
         client.on("connect", () => {
           client.publish("gwcam/" + room, '{"resume":true}');
-          statusEl.textContent = "稼働中（スリープ防止・自動復帰有効）";
+          statusEl.textContent = "稼働中（ゼロコピー直接GPU推論・安定30Hz）";
         });
-        running = true; let lastSend = 0, fpsCnt = 0, fpsTime = performance.now();
+        running = true; let lastSend = 0, lastVideoTime = -1;
         const loop = () => {
           if (!running) return;
           const now = performance.now();
-          if (video.readyState >= 2 && client && client.connected && now - lastSend >= 32) {
-            lastSend = now; const payload = {};
-            const vw = video.videoWidth, vh = video.videoHeight;
-            const cropS = Math.max(200, Math.min(vw, vh) * faceBox.size * 1.55);
-            const sx = Math.max(0, Math.min(vw - cropS, faceBox.cx * vw - cropS * 0.5));
-            const sy = Math.max(0, Math.min(vh - cropS, faceBox.cy * vh - cropS * 0.5));
-            zCtx.drawImage(video, sx, sy, cropS, cropS, 0, 0, 320, 320);
-
-            const fRes = faceDet.detectForVideo(zoomCv, now);
-            if (fRes.faceLandmarks?.[0]) {
-              lostFrames = 0;
-              const nose = fRes.faceLandmarks[0][1];
-              faceBox.cx += ((sx + nose.x * cropS) / vw - faceBox.cx) * 0.25;
-              faceBox.cy += ((sy + nose.y * cropS) / vh - faceBox.cy) * 0.25;
-              faceBox.size += (0.42 - faceBox.size) * 0.1;
-            } else {
-              // 顔を見失ったら即座に中央・広角へ引き戻してロックを防止
-              lostFrames++;
-              faceBox.cx += (0.5 - faceBox.cx) * 0.25;
-              faceBox.cy += (0.45 - faceBox.cy) * 0.25;
-              if (lostFrames > 5) faceBox.size = 0.65;
-            }
+          if (video.readyState >= 2 && video.currentTime !== lastVideoTime && client && client.connected && now - lastSend >= 32) {
+            lastSend = now;
+            lastVideoTime = video.currentTime;
+            const payload = {};
+            const fRes = faceDet.detectForVideo(video, now);
 
             if (fRes.faceBlendshapes?.[0]) {
               for (const c of fRes.faceBlendshapes[0].categories) {
@@ -100,12 +80,6 @@
             }
             if (Object.keys(payload).length > 0) {
               client.publish("gwcam/" + room, JSON.stringify(payload));
-              fpsCnt++;
-            }
-            if (now - fpsTime >= 2000) {
-              const hz = (fpsCnt * 1000 / (now - fpsTime)).toFixed(1);
-              statusEl.textContent = lostFrames > 5 ? `顔探索中... (${hz} Hz)` : `稼働中 (${hz} Hz 送信中)`;
-              fpsCnt = 0; fpsTime = now;
             }
           }
           requestAnimationFrame(loop);
