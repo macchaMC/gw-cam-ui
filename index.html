@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>GhostWorker Pro Mocap</title>
   <style>
-    body { background: #111; color: #eee; font-family: sans-serif; text-align: center; padding: 20px; }
-    button { width: 100%; padding: 18px; font-size: 17px; border-radius: 12px; border: none; margin: 8px 0; font-weight: bold; }
+    body { background: #111; color: #eee; font-family: sans-serif; text-align: center; padding: 16px; }
+    button { width: 100%; padding: 16px; font-size: 16px; border-radius: 12px; border: none; margin: 6px 0; font-weight: bold; }
     #startBtn { background: #28a745; color: white; }
+    #calibBtn { background: #6f42c1; color: white; }
     .toggleBtn { background: #333; color: #ccc; border: 2px solid #555; }
     .toggleBtn.active { background: #0d6efd; color: white; border-color: #3d8bfd; }
-    #panicBtn { background: #dc3545; color: white; height: 120px; font-size: 25px; margin-top: 12px; }
-    #status { margin: 14px 0; font-size: 15px; color: #aaa; }
+    #panicBtn { background: #dc3545; color: white; height: 110px; font-size: 24px; margin-top: 10px; }
+    #status { margin: 12px 0; font-size: 14px; color: #aaa; }
     video { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; }
   </style>
 </head>
@@ -19,6 +20,7 @@
   <h2>GhostWorker Pro Mocap</h2>
   <div id="status">待機中</div>
   <button id="startBtn">トラッキング開始</button>
+  <button id="calibBtn">正面リセット (キャリブレーション)</button>
   <button id="mouthToggleBtn" class="toggleBtn active">口トラッキング: ON</button>
   <button id="bgToggleBtn" class="toggleBtn">裏画面でもトラッキング継続: OFF</button>
   <button id="panicBtn">緊急遮断 (PANIC)</button>
@@ -35,6 +37,13 @@
 
     let running = false, client = null, stream = null, wakeLock = null, keepBg = false, trackMouth = true;
     const TARGET_BS = new Set(["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","mouthFunnel","browInnerUp","cheekPuff"]);
+
+    document.getElementById("calibBtn").onclick = () => {
+      if (client && client.connected) {
+        client.publish("gwcam/" + room, JSON.stringify({ calib: true }));
+        statusEl.textContent = "正面基準をリセットしました";
+      }
+    };
 
     mouthBtn.onclick = () => {
       trackMouth = !trackMouth;
