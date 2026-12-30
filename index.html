@@ -57,11 +57,16 @@
           const now = performance.now();
           if (video.readyState >= 2 && client && client.connected && now - lastSend > 20) {
             lastSend = now; const payload = {};
+            // hRes already computed
+            const handVisible = (hRes.landmarks && hRes.landmarks.length > 0);
             const fRes = faceDet.detectForVideo(video, now);
             if (fRes.faceBlendshapes?.[0]) {
               for (const c of fRes.faceBlendshapes[0].categories) {
-                if (["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","browInnerUp","cheekPuff"].includes(c.categoryName))
-                  payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +c.score.toFixed(3);
+                if (["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","browInnerUp"].includes(c.categoryName)) {
+                  let sc = c.score;
+                  if (c.categoryName.startsWith("eyeBlink") && handVisible) continue; // 手をかざした時の誤まばたき防止
+                  payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +sc.toFixed(3);
+                }
               }
             }
             if (fRes.facialTransformationMatrixes?.[0]) {
@@ -76,7 +81,7 @@
               payload.ArmRaiseR = +Math.max(0, Math.min(1, (pl[11].y - pl[15].y + 0.35) * 1.3)).toFixed(3);
               payload.ArmRaiseL = +Math.max(0, Math.min(1, (pl[12].y - pl[16].y + 0.35) * 1.3)).toFixed(3);
             }
-            const hRes = handDet.detectForVideo(video, now);
+            // hRes already computed
             if (hRes.landmarks && hRes.handednesses) {
               hRes.landmarks.forEach((lm, idx) => {
                 const side = hRes.handednesses[idx][0].categoryName === "Left" ? "R" : "L";
@@ -96,3 +101,4 @@
   </script>
 </body>
 </html>
+
