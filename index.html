@@ -26,35 +26,48 @@
     const ntfyWs   = atob("d3NzOi8vbnRmeS5zaA==");
     let pc = null, stream = null, ws = null;
 
+    async function packStr(str) {
+      const cs = new CompressionStream("deflate-raw");
+      const w = cs.writable.getWriter(); w.write(new TextEncoder().encode(str)); w.close();
+      const buf = await new Response(cs.readable).arrayBuffer();
+      return btoa(String.fromCharCode(...new Uint8Array(buf)));
+    }
+    async function unpackStr(b64) {
+      const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const ds = new DecompressionStream("deflate-raw");
+      const w = ds.writable.getWriter(); w.write(bin); w.close();
+      return await new Response(ds.readable).text();
+    }
+
     document.getElementById("startBtn").onclick = async () => {
       if (!room) { statusEl.textContent = "エラー: URLに部屋ID(?r=)がありません"; return; }
       try {
         statusEl.textContent = "カメラ起動中...";
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
         document.getElementById("webcam").srcObject = stream;
-        statusEl.textContent = "PCへ接続要求を送信中...";
         ws = new WebSocket(`${ntfyWs}/gwcam-${room}-ans/ws`);
         ws.onmessage = async (ev) => {
           const msg = JSON.parse(ev.data);
           if (msg.event === "message") {
-            await pc.setRemoteDescription(new RTCSessionDescription(JSON.parse(msg.message)));
+            const ans = JSON.parse(await unpackStr(msg.message));
+            await pc.setRemoteDescription(new RTCSessionDescription(ans));
             ws.close();
             statusEl.textContent = "接続完了・仮想カメラへ送信中";
           }
         };
-        pc = new RTCPeerConnection({ iceServers: [] }); // ローカルLAN直結のため外部STUN不要（0.1秒で完了）
+        pc = new RTCPeerConnection({ iceServers: [] });
         stream.getTracks().forEach(t => pc.addTrack(t, stream));
         await pc.setLocalDescription(await pc.createOffer());
-        await new Promise(r => setTimeout(r, 800)); // ローカルIP候補収集のため0.8秒のみ待機
-        const compactSdp = pc.localDescription.sdp.split("\r\n").filter(l => !l.startsWith("a=extmap")).join("\r\n");
-        await fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: JSON.stringify({ type: "offer", sdp: compactSdp }) });
+        await new Promise(r => setTimeout(r, 800));
+        const packed = await packStr(JSON.stringify(pc.localDescription));
+        await fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: packed });
         statusEl.textContent = "PCの応答待ち...";
       } catch (e) { statusEl.textContent = "エラー: " + e.message; }
     };
     document.getElementById("panicBtn").onclick = () => {
       if (stream) stream.getTracks().forEach(t => t.stop());
       if (pc) pc.close();
-      if (room) fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: JSON.stringify({ panic: true }) }).catch(() => {});
+      if (room) fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: "PANIC" }).catch(() => {});
       statusEl.textContent = "【緊急遮断済み】カメラを停止しました";
     };
   </script>
