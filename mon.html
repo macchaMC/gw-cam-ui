@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>GW // TELEMETRY</title>
+  <style>
+    :root { --bg: #07090e; --card: rgba(18, 24, 38, 0.75); --border: rgba(255, 255, 255, 0.08); --text: #f1f5f9; --muted: #64748b; --cyan: #06b6d4; --purple: #a855f7; --emerald: #10b981; --amber: #f59e0b; --rose: #f43f5e; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif; }
+    body { background: radial-gradient(circle at 15% 10%, #111b33 0%, var(--bg) 55%); color: var(--text); min-height: 100vh; padding: 16px 16px 40px; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding-top: env(safe-area-inset-top); }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--rose); box-shadow: 0 0 12px var(--rose); transition: all 0.3s; }
+    .pulse.live { background: var(--emerald); box-shadow: 0 0 12px var(--emerald); animation: beat 2s infinite; }
+    @keyframes beat { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.5; transform: scale(0.85); } }
+    .title { font-weight: 800; font-size: 16px; letter-spacing: 1.5px; }
+    .sub { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+    .dev-toggle { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--border); padding: 6px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; cursor: pointer; backdrop-filter: blur(12px); }
+    .dev-toggle.active { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 15px rgba(245, 158, 11, 0.25); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 16px; backdrop-filter: blur(16px); }
+    .card.full { grid-column: span 2; }
+    .card-label { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 1px; margin-bottom: 10px; display: flex; justify-content: space-between; }
+    .gauge-wrap { display: flex; align-items: center; gap: 14px; }
+    svg.ring { width: 64px; height: 64px; transform: rotate(-90deg); flex-shrink: 0; }
+    circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+    circle.bg { stroke: rgba(255,255,255,0.06); }
+    circle.fg { stroke-dasharray: 163.36; stroke-dashoffset: 163.36; transition: stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+    .metric-val { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .metric-sub { font-size: 11px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .spark { width: 100%; height: 42px; margin-top: 12px; display: block; }
+    .spark path { fill: none; stroke-width: 2; stroke-linejoin: round; }
+    #devPanel { display: none; }
+    #devPanel.show { display: block; }
+    .kv-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12px; }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-k { color: #94a3b8; font-family: ui-monospace, monospace; }
+    .kv-v { font-weight: 700; font-family: ui-monospace, monospace; color: var(--amber); font-variant-numeric: tabular-nums; }
+    .setup-box { text-align: center; padding: 30px 16px; }
+    input { width: 100%; background: rgba(0,0,0,0.4); border: 1px solid var(--border); color: white; padding: 12px 14px; border-radius: 12px; font-family: monospace; margin: 12px 0; text-align: center; font-size: 14px; }
+    button.btn { background: linear-gradient(135deg, var(--cyan), #2563eb); color: white; border: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div id="pulseDot" class="pulse"></div>
+      <div><div class="title">GHOSTWORKER</div><div id="connStatus" class="sub">CONNECTING...</div></div>
+    </div>
+    <div id="devBtn" class="dev-toggle"><span>DEV KERNEL</span></div>
+  </div>
+  <div id="setupView" class="card setup-box" style="display:none;">
+    <div style="font-weight:700; margin-bottom:6px;">ROOM ID 入力</div>
+    <input id="roomInput" placeholder="24桁のIDを入力" />
+    <button class="btn" id="connectBtn">接続する</button>
+  </div>
+  <div id="dashView" class="grid" style="display:none;">
+    <div class="card">
+      <div class="card-label"><span>CPU LOAD</span><span id="cpuPeak" style="color:var(--cyan)">0%</span></div>
+      <div class="gauge-wrap">
+        <svg class="ring" viewBox="0 0 60 60"><circle class="bg" cx="30" cy="30" r="26"></circle><circle id="cpuRing" class="fg" cx="30" cy="30" r="26" stroke="var(--cyan)"></circle></svg>
+        <div><div id="cpuVal" class="metric-val">--%</div><div id="procCount" class="metric-sub">-- procs</div></div>
+      </div>
+      <svg class="spark" viewBox="0 0 120 35" preserveAspectRatio="none"><path id="cpuSpark" stroke="var(--cyan)" d="M0,35 L120,35"></path></svg>
+    </div>
+    <div class="card">
+      <div class="card-label"><span>GPU LOAD</span><span id="gpuTemp" style="color:var(--emerald)">--°C</span></div>
+      <div class="gauge-wrap">
+        <svg class="ring" viewBox="0 0 60 60"><circle class="bg" cx="30" cy="30" r="26"></circle><circle id="gpuRing" class="fg" cx="30" cy="30" r="26" stroke="var(--emerald)"></circle></svg>
+        <div><div id="gpuVal" class="metric-val">--%</div><div id="gpuName" class="metric-sub" style="max-width:85px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">GPU</div></div>
+      </div>
+      <svg class="spark" viewBox="0 0 120 35" preserveAspectRatio="none"><path id="gpuSpark" stroke="var(--emerald)" d="M0,35 L120,35"></path></svg>
+    </div>
+    <div class="card">
+      <div class="card-label"><span>SYSTEM RAM</span></div>
+      <div class="gauge-wrap">
+        <svg class="ring" viewBox="0 0 60 60"><circle class="bg" cx="30" cy="30" r="26"></circle><circle id="ramRing" class="fg" cx="30" cy="30" r="26" stroke="var(--purple)"></circle></svg>
+        <div><div id="ramVal" class="metric-val">--%</div><div id="ramSub" class="metric-sub">-- / -- GB</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-label"><span>GPU VRAM</span></div>
+      <div class="gauge-wrap">
+        <svg class="ring" viewBox="0 0 60 60"><circle class="bg" cx="30" cy="30" r="26"></circle><circle id="vramRing" class="fg" cx="30" cy="30" r="26" stroke="var(--amber)"></circle></svg>
+        <div><div id="vramVal" class="metric-val">--%</div><div id="vramSub" class="metric-sub">-- / -- GB</div></div>
+      </div>
+    </div>
+    <div id="devPanel" class="card full">
+      <div class="card-label" style="color:var(--amber);"><span>WIN32 / KERNEL INTERNALS</span><span>SYSTEM TELEMETRY</span></div>
+      <div class="kv-row"><span class="kv-k">Kernel Nonpaged Pool</span><span id="kNonpaged" class="kv-v">-- MB</span></div>
+      <div class="kv-row"><span class="kv-k">Kernel Paged Pool</span><span id="kPaged" class="kv-v">-- MB</span></div>
+      <div class="kv-row"><span class="kv-k">Commit Charge</span><span id="commitGb" class="kv-v">-- GB</span></div>
+      <div class="kv-row"><span class="kv-k">GDI Objects (All Procs)</span><span id="gdiObjs" class="kv-v">--</span></div>
+      <div class="kv-row"><span class="kv-k">USER Objects (All Procs)</span><span id="userObjs" class="kv-v">--</span></div>
+      <div class="kv-row"><span class="kv-k">System Handles / Threads</span><span id="handlesThreads" class="kv-v">-- / --</span></div>
+    </div>
+  </div>
+  <script type="module">
+    const mqttJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9tcXR0QDUuMTAuMS8rZXNt");
+    const mqttUrl = atob("d3NzOi8vYnJva2VyLmhpdmVtcS5jb206ODg4NC9tcXR0");
+    const CIRC = 2 * Math.PI * 26;
+    const hist = { cpu: Array(30).fill(0), gpu: Array(30).fill(0) };
+    let devMode = false;
+    const devBtn = document.getElementById("devBtn");
+    const devPanel = document.getElementById("devPanel");
+    devBtn.onclick = () => { devMode = !devMode; devBtn.classList.toggle("active", devMode); devPanel.classList.toggle("show", devMode); };
+    function setRing(elId, pct) {
+      const c = Math.max(0, Math.min(100, pct));
+      document.getElementById(elId).style.strokeDashoffset = CIRC - (c / 100) * CIRC;
+    }
+    function updateSpark(elId, arr) {
+      const pts = [];
+      for (let i = 0; i < arr.length; i++) {
+        const x = (i / (arr.length - 1)) * 120;
+        const y = 35 - (Math.min(100, arr[i]) / 100) * 32;
+        pts.push((i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1));
+      }
+      document.getElementById(elId).setAttribute("d", pts.join(" "));
+    }
+    async function start(room) {
+      location.hash = room;
+      document.getElementById("setupView").style.display = "none";
+      document.getElementById("dashView").style.display = "grid";
+      const { default: mqtt } = await import(mqttJs);
+      const client = mqtt.connect(mqttUrl, { keepalive: 20, reconnectPeriod: 1500 });
+      client.on("connect", () => {
+        document.getElementById("pulseDot").classList.add("live");
+        document.getElementById("connStatus").textContent = "ONLINE - TLS 8884";
+        client.subscribe("gwmon/" + room + "/stats");
+      });
+      client.on("offline", () => {
+        document.getElementById("pulseDot").classList.remove("live");
+        document.getElementById("connStatus").textContent = "RECONNECTING...";
+      });
+      client.on("message", (_, msg) => {
+const d = JSON.parse(msg.toString());
+document.getElementById("cpuVal").textContent = d.cpu.toFixed(0) + "%";
+document.getElementById("procCount").textContent = d.dev.processes + " procs";
+setRing("cpuRing", d.cpu);
+hist.cpu.push(d.cpu); hist.cpu.shift();
+document.getElementById("cpuPeak").textContent = "MAX " + Math.max(...hist.cpu).toFixed(0) + "%";
+updateSpark("cpuSpark", hist.cpu);
+document.getElementById("gpuVal").textContent = d.gpu.util.toFixed(0) + "%";
+document.getElementById("gpuTemp").textContent = d.gpu.temp + "°C";
+document.getElementById("gpuName").textContent = d.gpu.name;
+setRing("gpuRing", d.gpu.util);
+hist.gpu.push(d.gpu.util); hist.gpu.shift();
+updateSpark("gpuSpark", hist.gpu);
+document.getElementById("ramVal").textContent = d.ram_pct.toFixed(0) + "%";
+document.getElementById("ramSub").textContent = d.ram_used + " / " + d.ram_total + " GB";
+setRing("ramRing", d.ram_pct);
+const vPct = d.gpu.vram_total > 0 ? (d.gpu.vram_used / d.gpu.vram_total) * 100 : 0;
+document.getElementById("vramVal").textContent = vPct.toFixed(0) + "%";
+document.getElementById("vramSub").textContent = d.gpu.vram_used + " / " + d.gpu.vram_total + " GB";
+setRing("vramRing", vPct);
+document.getElementById("kNonpaged").textContent = d.dev.k_nonpaged_mb + " MB";
+document.getElementById("kPaged").textContent = d.dev.k_paged_mb + " MB";
+document.getElementById("commitGb").textContent = d.dev.commit_gb + " GB";
+document.getElementById("gdiObjs").textContent = d.dev.gdi_objs.toLocaleString();
+document.getElementById("userObjs").textContent = d.dev.user_objs.toLocaleString();
+document.getElementById("handlesThreads").textContent = d.dev.handles.toLocaleString() + " / " + d.dev.threads.toLocaleString();
+});
+}
+const hashRoom = location.hash.replace("#", "").trim();
+if (hashRoom) { start(hashRoom); }
+else {
+document.getElementById("setupView").style.display = "block";
+document.getElementById("connStatus").textContent = "AWAITING ID";
+document.getElementById("connectBtn").onclick = () => { const v = document.getElementById("roomInput").value.trim(); if (v) start(v); };
+}
+
+
