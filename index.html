@@ -15,7 +15,7 @@
 </head>
 <body>
   <h2>GhostWorker Pro Mocap</h2>
-  <div id="status">待機中（高精度 顔・首3軸・両腕・指10本 モード）</div>
+  <div id="status">待機中（下の緑ボタンを押してください）</div>
   <button id="startBtn">トラッキング開始</button>
   <button id="panicBtn">緊急遮断 (PANIC)</button>
   <video id="webcam" autoplay playsinline muted></video>
@@ -55,17 +55,16 @@
         const loop = () => {
           if (!running) return;
           const now = performance.now();
-          if (video.readyState >= 2 && client && client.connected && now - lastSend > 20) {
+          if (video.readyState >= 2 && client && client.connected && now - lastSend > 25) {
             lastSend = now; const payload = {};
-            // hRes already computed
+            const hRes = handDet.detectForVideo(video, now);
             const handVisible = (hRes.landmarks && hRes.landmarks.length > 0);
             const fRes = faceDet.detectForVideo(video, now);
             if (fRes.faceBlendshapes?.[0]) {
               for (const c of fRes.faceBlendshapes[0].categories) {
                 if (["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","browInnerUp"].includes(c.categoryName)) {
-                  let sc = c.score;
-                  if (c.categoryName.startsWith("eyeBlink") && handVisible) continue; // 手をかざした時の誤まばたき防止
-                  payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +sc.toFixed(3);
+                  if (c.categoryName.startsWith("eyeBlink") && handVisible) continue;
+                  payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +c.score.toFixed(3);
                 }
               }
             }
@@ -73,21 +72,18 @@
               const m = fRes.facialTransformationMatrixes[0].data;
               payload.HeadYaw   = +Math.max(0, Math.min(1, 0.5 - Math.asin(-m[8]) * 0.9)).toFixed(3);
               payload.HeadPitch = +Math.max(0, Math.min(1, 0.5 + Math.atan2(m[9], m[10]) * 0.9)).toFixed(3);
-              payload.HeadRoll  = +Math.max(0, Math.min(1, 0.5 + Math.atan2(m[4], m[0]) * 0.9)).toFixed(3);
             }
             const pRes = poseDet.detectForVideo(video, now);
             if (pRes.landmarks?.[0]) {
-              const pl = pRes.landmarks[0]; // 11:左肩(鏡右), 12:右肩(鏡左), 13:左肘, 14:右肘, 15:左手首, 16:右手首
+              const pl = pRes.landmarks[0];
               payload.ArmRaiseR = +Math.max(0, Math.min(1, (pl[11].y - pl[15].y + 0.35) * 1.3)).toFixed(3);
               payload.ArmRaiseL = +Math.max(0, Math.min(1, (pl[12].y - pl[16].y + 0.35) * 1.3)).toFixed(3);
             }
-            // hRes already computed
             if (hRes.landmarks && hRes.handednesses) {
               hRes.landmarks.forEach((lm, idx) => {
                 const side = hRes.handednesses[idx][0].categoryName === "Left" ? "R" : "L";
-                payload[`FingerThumb${side}`] = +bend(lm, 1, 2, 4).toFixed(3);
                 payload[`FingerIndex${side}`] = +bend(lm, 5, 6, 8).toFixed(3);
-                payload[`FingerGrip${side}`] = +((bend(lm,9,10,12)+bend(lm,13,14,16)+bend(lm,17,18,20))/3).toFixed(3);
+                payload[`FingerGrip${side}`]  = +((bend(lm,1,2,4)+bend(lm,9,10,12)+bend(lm,13,14,16)+bend(lm,17,18,20))/4).toFixed(3);
               });
             }
             if (Object.keys(payload).length > 0) client.publish(`gwcam/${room}`, JSON.stringify(payload));
@@ -101,4 +97,3 @@
   </script>
 </body>
 </html>
-
