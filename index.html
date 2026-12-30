@@ -30,11 +30,17 @@
     const faceMdl = atob("aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvZmFjZV9sYW5kbWFya2VyL2ZhY2VfbGFuZG1hcmtlci9mbG9hdDE2LzEvZmFjZV9sYW5kbWFya2VyLnRhc2s=");
     const mqttJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9tcXR0QDUuMTAuMS8rZXNt");
 
-    let running = false, client = null, stream = null, faceBox = { cx: 0.5, cy: 0.42, size: 0.35 };
+    let running = false, client = null, stream = null, wakeLock = null;
+    let faceBox = { cx: 0.5, cy: 0.45, size: 0.42 }, lostFrames = 0;
     const TARGET_BS = new Set(["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","mouthFunnel","browInnerUp","cheekPuff"]);
+
+    async function keepAwake() {
+      try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+    }
 
     document.getElementById("startBtn").onclick = async () => {
       try {
+        await keepAwake();
         statusEl.textContent = "高精細AIモデル読込中...";
         const [{ FaceLandmarker, FilesetResolver }, { default: mqtt }] = await Promise.all([import(mpJs), import(mqttJs)]);
         const vis = await FilesetResolver.forVisionTasks(mpWasm);
@@ -47,7 +53,7 @@
         client = mqtt.connect(mqttUrl);
         client.on("connect", () => {
           client.publish("gwcam/" + room, '{"resume":true}');
-          statusEl.textContent = "稼働中（低遅延30Hz送信・全11パラメータ有効）";
+          statusEl.textContent = "稼働中（スリープ防止・自動復帰有効）";
         });
         running = true; let lastSend = 0, fpsCnt = 0, fpsTime = performance.now();
         const loop = () => {
@@ -56,17 +62,26 @@
           if (video.readyState >= 2 && client && client.connected && now - lastSend >= 32) {
             lastSend = now; const payload = {};
             const vw = video.videoWidth, vh = video.videoHeight;
-            const cropS = Math.max(160, Math.min(vw, vh) * faceBox.size * 1.45);
+            const cropS = Math.max(200, Math.min(vw, vh) * faceBox.size * 1.55);
             const sx = Math.max(0, Math.min(vw - cropS, faceBox.cx * vw - cropS * 0.5));
             const sy = Math.max(0, Math.min(vh - cropS, faceBox.cy * vh - cropS * 0.5));
             zCtx.drawImage(video, sx, sy, cropS, cropS, 0, 0, 320, 320);
 
             const fRes = faceDet.detectForVideo(zoomCv, now);
             if (fRes.faceLandmarks?.[0]) {
+              lostFrames = 0;
               const nose = fRes.faceLandmarks[0][1];
               faceBox.cx += ((sx + nose.x * cropS) / vw - faceBox.cx) * 0.25;
               faceBox.cy += ((sy + nose.y * cropS) / vh - faceBox.cy) * 0.25;
+              faceBox.size += (0.42 - faceBox.size) * 0.1;
+            } else {
+              // 顔を見失ったら即座に中央・広角へ引き戻してロックを防止
+              lostFrames++;
+              faceBox.cx += (0.5 - faceBox.cx) * 0.25;
+              faceBox.cy += (0.45 - faceBox.cy) * 0.25;
+              if (lostFrames > 5) faceBox.size = 0.65;
             }
+
             if (fRes.faceBlendshapes?.[0]) {
               for (const c of fRes.faceBlendshapes[0].categories) {
                 if (TARGET_BS.has(c.categoryName)) payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +c.score.toFixed(3);
@@ -86,10 +101,11 @@
             if (Object.keys(payload).length > 0) {
               client.publish("gwcam/" + room, JSON.stringify(payload));
               fpsCnt++;
-              if (now - fpsTime >= 2000) {
-                statusEl.textContent = "稼働中 (" + (fpsCnt * 1000 / (now - fpsTime)).toFixed(1) + " Hz 送信中)";
-                fpsCnt = 0; fpsTime = now;
-              }
+            }
+            if (now - fpsTime >= 2000) {
+              const hz = (fpsCnt * 1000 / (now - fpsTime)).toFixed(1);
+              statusEl.textContent = lostFrames > 5 ? `顔探索中... (${hz} Hz)` : `稼働中 (${hz} Hz 送信中)`;
+              fpsCnt = 0; fpsTime = now;
             }
           }
           requestAnimationFrame(loop);
@@ -98,7 +114,9 @@
       } catch (e) { statusEl.textContent = "エラー: " + e.message; }
     };
     document.getElementById("panicBtn").onclick = () => {
-      running = false; if (stream) stream.getTracks().forEach(t => t.stop());
+      running = false;
+      if (wakeLock) { try { wakeLock.release(); } catch (_) {} }
+      if (stream) stream.getTracks().forEach(t => t.stop());
       if (client) { client.publish("gwcam/" + room, '{"panic":true}'); client.end(); }
       statusEl.textContent = "【緊急遮断済み】";
     };
