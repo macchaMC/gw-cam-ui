@@ -3,24 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>GhostWorker EyeZoom Mocap</title>
+  <title>GhostWorker Pro Mocap</title>
   <style>
     body { background: #111; color: #eee; font-family: sans-serif; text-align: center; padding: 20px; }
-    button { width: 100%; padding: 20px; font-size: 18px; border-radius: 12px; border: none; margin: 12px 0; font-weight: bold; }
+    button { width: 100%; padding: 20px; font-size: 18px; border-radius: 12px; border: none; margin: 10px 0; font-weight: bold; }
     #startBtn { background: #28a745; color: white; }
-    #panicBtn { background: #dc3545; color: white; height: 140px; font-size: 26px; }
-    #status { margin: 20px 0; font-size: 15px; color: #aaa; }
+    #bgToggleBtn { background: #333; color: #ccc; border: 2px solid #555; }
+    #bgToggleBtn.active { background: #0d6efd; color: white; border-color: #3d8bfd; }
+    #panicBtn { background: #dc3545; color: white; height: 130px; font-size: 26px; }
+    #status { margin: 16px 0; font-size: 15px; color: #aaa; }
     video { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; }
   </style>
 </head>
 <body>
   <h2>GhostWorker Pro Mocap</h2>
-  <div id="status">待機中（ゼロコピー直接GPU推論モード）</div>
+  <div id="status">待機中</div>
   <button id="startBtn">トラッキング開始</button>
+  <button id="bgToggleBtn">裏画面でもトラッキング継続: OFF</button>
   <button id="panicBtn">緊急遮断 (PANIC)</button>
   <video id="webcam" autoplay playsinline muted></video>
   <script type="module">
     const statusEl = document.getElementById("status"), video = document.getElementById("webcam");
+    const bgBtn = document.getElementById("bgToggleBtn");
     const room = new URLSearchParams(location.search).get("r") || "default";
     const mqttUrl = atob("d3NzOi8vYnJva2VyLmhpdmVtcS5jb206ODg4NC9tcXR0");
     const mpJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3Zpc2lvbl9idW5kbGUubWpz");
@@ -28,8 +32,15 @@
     const faceMdl = atob("aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvZmFjZV9sYW5kbWFya2VyL2ZhY2VfbGFuZG1hcmtlci9mbG9hdDE2LzEvZmFjZV9sYW5kbWFya2VyLnRhc2s=");
     const mqttJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9tcXR0QDUuMTAuMS8rZXNt");
 
-    let running = false, client = null, stream = null, wakeLock = null;
+    let running = false, client = null, stream = null, wakeLock = null, keepBg = false;
     const TARGET_BS = new Set(["eyeBlinkLeft","eyeBlinkRight","jawOpen","mouthSmileLeft","mouthSmileRight","mouthFunnel","browInnerUp","cheekPuff"]);
+
+    bgBtn.onclick = () => {
+      keepBg = !keepBg;
+      bgBtn.classList.toggle("active", keepBg);
+      bgBtn.textContent = keepBg ? "裏画面でもトラッキング継続: ON" : "裏画面でもトラッキング継続: OFF";
+      if (client && client.connected) client.publish("gwcam/" + room, JSON.stringify({ keepBg }));
+    };
 
     async function keepAwake() {
       try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
@@ -38,7 +49,7 @@
     document.getElementById("startBtn").onclick = async () => {
       try {
         await keepAwake();
-        statusEl.textContent = "高精細AIモデル読込中...";
+        statusEl.textContent = "AIモデル読込中...";
         const [{ FaceLandmarker, FilesetResolver }, { default: mqtt }] = await Promise.all([import(mpJs), import(mqttJs)]);
         const vis = await FilesetResolver.forVisionTasks(mpWasm);
         const faceDet = await FaceLandmarker.createFromOptions(vis, {
@@ -49,8 +60,8 @@
         video.srcObject = stream; await video.play();
         client = mqtt.connect(mqttUrl, { keepalive: 15, reconnectPeriod: 1000 });
         client.on("connect", () => {
-          client.publish("gwcam/" + room, '{"resume":true}');
-          statusEl.textContent = "稼働中（ゼロコピー直接GPU推論・安定30Hz）";
+          client.publish("gwcam/" + room, JSON.stringify({ resume: true, keepBg }));
+          statusEl.textContent = "稼働中";
         });
         running = true; let lastSend = 0, lastVideoTime = -1;
         const loop = () => {
@@ -59,9 +70,8 @@
           if (video.readyState >= 2 && video.currentTime !== lastVideoTime && client && client.connected && now - lastSend >= 32) {
             lastSend = now;
             lastVideoTime = video.currentTime;
-            const payload = {};
+            const payload = { keepBg };
             const fRes = faceDet.detectForVideo(video, now);
-
             if (fRes.faceBlendshapes?.[0]) {
               for (const c of fRes.faceBlendshapes[0].categories) {
                 if (TARGET_BS.has(c.categoryName)) payload[c.categoryName[0].toUpperCase() + c.categoryName.slice(1)] = +c.score.toFixed(3);
@@ -78,9 +88,7 @@
                 payload.HeadRoll  = +Math.max(0, Math.min(1, 0.5 + roll * 1.1)).toFixed(3);
               }
             }
-            if (Object.keys(payload).length > 0) {
-              client.publish("gwcam/" + room, JSON.stringify(payload));
-            }
+            if (Object.keys(payload).length > 1) client.publish("gwcam/" + room, JSON.stringify(payload));
           }
           requestAnimationFrame(loop);
         };
