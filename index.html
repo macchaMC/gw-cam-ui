@@ -55,7 +55,7 @@
         const loop = () => {
           if (!running) return;
           const now = performance.now();
-          if (video.readyState >= 2 && client && client.connected && now - lastSend > 22) {
+          if (video.readyState >= 2 && client && client.connected && now - lastSend > 33) {
             lastSend = now; const payload = {};
             const hRes = handDet.detectForVideo(video, now);
             const handVisible = (hRes.landmarks && hRes.landmarks.length > 0);
@@ -65,7 +65,7 @@
             const cropS = Math.max(160, Math.min(vw, vh) * faceBox.size * 1.45);
             const sx = Math.max(0, Math.min(vw - cropS, faceBox.cx * vw - cropS * 0.5));
             const sy = Math.max(0, Math.min(vh - cropS, faceBox.cy * vh - cropS * 0.5));
-            zCtx.filter = "contrast(1.28) brightness(1.08)";
+            // fast draw
             zCtx.drawImage(video, sx, sy, cropS, cropS, 0, 0, 320, 320);
 
             const fRes = faceDet.detectForVideo(zoomCv, now);
@@ -106,3 +106,4 @@
   </script>
 </body>
 </html>
+
