@@ -22,8 +22,9 @@
   <script>
     const statusEl = document.getElementById("status");
     const room = new URLSearchParams(location.search).get("r");
-    const wsRelay = atob("d3NzOi8vd3MucGllc29ja2V0LmNvbS92My9jaGFubmVsXzE/YXBpX2tleT1WQzFrbXFVZ1Q2dUNaM3lZUk85Y2V0b1g4eW1uOUhQemk5dDhzM2J2Jm5vdGlmeV9zZWxm");
-    const stun = atob("c3R1bjpzdHVuLmwuZ29vZ2xlLmNvbToxOTMwMg==");
+    const ntfyHttp = atob("aHR0cHM6Ly9udGZ5LnNo");
+    const ntfyWs   = atob("d3NzOi8vbnRmeS5zaA==");
+    const stun     = atob("c3R1bjpzdHVuLmwuZ29vZ2xlLmNvbToxOTMwMg==");
     let pc = null, stream = null, ws = null;
 
     document.getElementById("startBtn").onclick = async () => {
@@ -32,30 +33,27 @@
         statusEl.textContent = "カメラ起動中...";
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
         document.getElementById("webcam").srcObject = stream;
-        statusEl.textContent = "リレー接続中...";
-        ws = new WebSocket(wsRelay);
-        ws.onopen = async () => {
-          pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
-          stream.getTracks().forEach(t => pc.addTrack(t, stream));
-          await pc.setLocalDescription(await pc.createOffer());
-          await new Promise(r => pc.iceGatheringState === "complete" ? r() : pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && r());
-          ws.send(JSON.stringify({ room, type: "offer", sdp: pc.localDescription }));
-          statusEl.textContent = "PCの応答待ち...";
-        };
+        statusEl.textContent = "PCの応答待ち...";
+        ws = new WebSocket(`${ntfyWs}/gwcam-${room}-ans/ws`);
         ws.onmessage = async (ev) => {
           const msg = JSON.parse(ev.data);
-          if (msg.room === room && msg.type === "answer") {
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          if (msg.event === "message") {
+            await pc.setRemoteDescription(new RTCSessionDescription(JSON.parse(msg.message)));
+            ws.close();
             statusEl.textContent = "接続完了・仮想カメラへ送信中";
           }
         };
-        ws.onerror = () => { statusEl.textContent = "エラー: WebSocket接続失敗"; };
+        pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+        stream.getTracks().forEach(t => pc.addTrack(t, stream));
+        await pc.setLocalDescription(await pc.createOffer());
+        await new Promise(r => pc.iceGatheringState === "complete" ? r() : pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && r());
+        await fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: JSON.stringify(pc.localDescription) });
       } catch (e) { statusEl.textContent = "エラー: " + e.message; }
     };
     document.getElementById("panicBtn").onclick = () => {
       if (stream) stream.getTracks().forEach(t => t.stop());
       if (pc) pc.close();
-      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ room, type: "panic" }));
+      if (room) fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: JSON.stringify({ panic: true }) }).catch(() => {});
       statusEl.textContent = "【緊急遮断済み】カメラを停止しました";
     };
   </script>
