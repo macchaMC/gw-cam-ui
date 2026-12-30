@@ -24,7 +24,6 @@
     const room = new URLSearchParams(location.search).get("r");
     const ntfyHttp = atob("aHR0cHM6Ly9udGZ5LnNo");
     const ntfyWs   = atob("d3NzOi8vbnRmeS5zaA==");
-    const stun     = atob("c3R1bjpzdHVuLmwuZ29vZ2xlLmNvbToxOTMwMg==");
     let pc = null, stream = null, ws = null;
 
     document.getElementById("startBtn").onclick = async () => {
@@ -33,7 +32,7 @@
         statusEl.textContent = "カメラ起動中...";
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
         document.getElementById("webcam").srcObject = stream;
-        statusEl.textContent = "PCの応答待ち...";
+        statusEl.textContent = "PCへ接続要求を送信中...";
         ws = new WebSocket(`${ntfyWs}/gwcam-${room}-ans/ws`);
         ws.onmessage = async (ev) => {
           const msg = JSON.parse(ev.data);
@@ -43,11 +42,13 @@
             statusEl.textContent = "接続完了・仮想カメラへ送信中";
           }
         };
-        pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+        pc = new RTCPeerConnection({ iceServers: [] }); // ローカルLAN直結のため外部STUN不要（0.1秒で完了）
         stream.getTracks().forEach(t => pc.addTrack(t, stream));
         await pc.setLocalDescription(await pc.createOffer());
-        await new Promise(r => pc.iceGatheringState === "complete" ? r() : pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && r());
-        await fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: JSON.stringify(pc.localDescription) });
+        await new Promise(r => setTimeout(r, 800)); // ローカルIP候補収集のため0.8秒のみ待機
+        const compactSdp = pc.localDescription.sdp.split("\r\n").filter(l => !l.startsWith("a=extmap")).join("\r\n");
+        await fetch(`${ntfyHttp}/gwcam-${room}-off`, { method: "POST", mode: "no-cors", body: JSON.stringify({ type: "offer", sdp: compactSdp }) });
+        statusEl.textContent = "PCの応答待ち...";
       } catch (e) { statusEl.textContent = "エラー: " + e.message; }
     };
     document.getElementById("panicBtn").onclick = () => {
