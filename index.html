@@ -25,6 +25,8 @@
     const q = new URLSearchParams(location.search);
     const gid = q.get("g"), tok = q.get("t"), sid = q.get("s");
     const apiBase = atob("aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9naXN0cy8=") + gid;
+    const turnUrl = atob("dHVybjpvcGVucmVsYXkudHdpbGlvLmNvbTo0NDM/dHJhbnNwb3J0PXRjcA==");
+    const turnUser = atob("b3BlbnJlbGF5cHJvamVjdA==");
     const headers = { "Authorization": `Bearer ${tok}`, "Accept": "application/vnd.github+json", "Content-Type": "application/json" };
     let pc = null, stream = null;
 
@@ -33,12 +35,11 @@
       try {
         statusEl.textContent = "カメラ起動中...";
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
-        video.srcObject = stream;
-        await video.play();
-        pc = new RTCPeerConnection({ iceServers: [] });
+        video.srcObject = stream; await video.play();
+        pc = new RTCPeerConnection({ iceServers: [{ urls: turnUrl, username: turnUser, credential: turnUser }], iceTransportPolicy: "relay" });
         stream.getTracks().forEach(t => pc.addTrack(t, stream));
         await pc.setLocalDescription(await pc.createOffer());
-        await new Promise(r => setTimeout(r, 800));
+        await new Promise(r => setTimeout(r, 1500));
         statusEl.textContent = "PCへ接続要求を送信中...";
         await fetch(apiBase, { method: "PATCH", headers, body: JSON.stringify({ files: { "signal.json": { content: JSON.stringify({ sid, type: "offer", sdp: pc.localDescription }) } } }) });
         statusEl.textContent = "PCの応答待ち...";
