@@ -82,7 +82,7 @@
         client.on("connect", () => {
           client.subscribe("gwcam/" + room);
           client.publish("gwcam/" + room, JSON.stringify({ resume: true, keepBg, trackMouth }));
-          statusEl.textContent = "稼働中";
+          statusEl.textContent = "稼働中 [" + room.slice(0,4) + "]";
         });
         client.on("message", (_topic, payload) => {
           try {
