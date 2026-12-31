@@ -77,8 +77,22 @@
         video.srcObject = stream; await video.play();
         client = mqtt.connect(mqttUrl, { keepalive: 15, reconnectPeriod: 1000 });
         client.on("connect", () => {
+          client.subscribe("gwcam/" + room);
           client.publish("gwcam/" + room, JSON.stringify({ resume: true, keepBg, trackMouth }));
           statusEl.textContent = "稼働中";
+        });
+        client.on("message", (_topic, payload) => {
+          try {
+            const d = JSON.parse(payload.toString());
+            if (d.cmd === "stop") {
+              running = false;
+              if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+              if (wakeLock) { try { wakeLock.release(); wakeLock = null; } catch (_) {} }
+              try { client.end(); } catch (_) {}
+              document.body.style.background = "#000000";
+              document.body.innerHTML = '<div style="margin-top:40vh;color:#444;font-size:15px;">VRC終了検知：カメラ停止・スリープ待機中</div>';
+            }
+          } catch (_) {}
         });
         running = true; let lastSend = 0, lastVideoTime = -1;
         const loop = () => {
@@ -119,6 +133,9 @@
       if (client) { client.publish("gwcam/" + room, '{"panic":true}'); client.end(); }
       statusEl.textContent = "【緊急遮断済み】";
     };
+    if (new URLSearchParams(location.search).get("auto") === "1") {
+      setTimeout(() => { document.getElementById("startBtn").click(); }, 300);
+    }
   </script>
 </body>
 </html>
