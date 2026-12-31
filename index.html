@@ -29,9 +29,7 @@
     const statusEl = document.getElementById("status"), video = document.getElementById("webcam");
     const bgBtn = document.getElementById("bgToggleBtn"), mouthBtn = document.getElementById("mouthToggleBtn");
     const rawRoom = new URLSearchParams(location.search).get("r") || "default";
-    const dayKey = new Date().toISOString().slice(0, 10);
-    const hashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawRoom + ":" + dayKey));
-    const room = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+    let room = rawRoom;
     const mqttUrl = atob("d3NzOi8vYnJva2VyLmhpdmVtcS5jb206ODg4NC9tcXR0");
     const mpJs = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3Zpc2lvbl9idW5kbGUubWpz");
     const mpWasm = atob("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS9AbWVkaWFwaXBlL3Rhc2tzLXZpc2lvbkAwLjEwLjE0L3dhc20=");
@@ -67,6 +65,9 @@
     }
 
     document.getElementById("startBtn").onclick = async () => {
+      const dayKey = new Date().toISOString().slice(0, 10);
+      const hashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawRoom + ":" + dayKey));
+      room = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
       try {
         await keepAwake();
         statusEl.textContent = "AIモデル読込中...";
